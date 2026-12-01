@@ -495,6 +495,62 @@ $env:TRAVEL_UI_AGENTS = "destination=real,flights=real,money_customs=real"
 
 The UI labels successful calls as **A2A service** and shows transport failures in the corresponding step. All three services bind to loopback and load the project `.env`. Put `TRAVEL_LLM_PROVIDER=local` and the local model settings there to use the same local model in all three processes. Flights needs `TRAVELPAYOUTS_TOKEN` for provider fares.
 
+### Run the three travel agents over SLIMRPC
+
+Install the SLIM dependencies in the environment that runs Chainlit and
+on every machine running a travel agent service.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-slim.txt
+```
+
+For local development, run the loopback SLIM node in its own terminal.
+
+```powershell
+.\.venv\Scripts\python.exe -m slim_node
+```
+
+Use the node URL and the identities below in your ignored local `.env`.
+For team deployment, replace the example node URL and identities with the
+team's values. Supply the same deployment secret to each participant through
+its environment or local `.env`. The secret must contain at least 32
+characters. For local testing, you can generate one with
+`python -c "import secrets; print(secrets.token_hex(32))"`.
+
+```dotenv
+TRAVEL_FLIGHTS_SLIM_IDENTITY=example/travel/flights
+TRAVEL_DESTINATION_SLIM_IDENTITY=example/travel/destination
+TRAVEL_MONEY_CUSTOMS_SLIM_IDENTITY=example/travel/money-customs
+TRAVEL_SLIM_CLIENT_IDENTITY=example/travel/orchestrator
+TRAVEL_SLIM_NODE_URL=http://127.0.0.1:46357
+TRAVEL_SLIM_SHARED_SECRET=
+TRAVEL_UI_ENABLED_AGENTS=destination,flights,money_customs
+TRAVEL_UI_AGENTS=destination=real,flights=real,money_customs=real
+```
+
+Start each agent in its own terminal with the same repository and the
+configuration needed by its tools and model. Then start Chainlit in a
+separate terminal.
+
+```powershell
+.\.venv\Scripts\python.exe -m agent_a2a destination --transport slimrpc
+.\.venv\Scripts\python.exe -m agent_a2a flights --transport slimrpc
+.\.venv\Scripts\python.exe -m agent_a2a money_customs --transport slimrpc
+.\.venv\Scripts\python.exe -m chainlit run app.py --host 127.0.0.1 --port 8004
+```
+
+Open `http://127.0.0.1:8004/` and send a request such as
+`Plan a five-day trip from Boston to Tokyo.` Check that each completed
+agent step says `A2A over SLIM` and that the response contains its result.
+
+Each configured agent identity selects SLIMRPC for its slot. Agents can mix
+SLIMRPC and JSON-RPC, and the SLIMRPC clients share one node connection.
+Restart Chainlit after changing these values. To switch one agent back to
+JSON-RPC, remove its SLIM identity and set its corresponding A2A URL above.
+If a teammate only runs the custom HTTP `/answer` service, they can also
+start this branch's SLIMRPC service with the corresponding agent's model
+and tool configuration.
+
 Additional setup and UI instructions are documented in:
 
 ```text
@@ -535,7 +591,7 @@ This supports independent sub-agent development and improves demo reliability.
 
 - The current integration primarily uses plain-text task/response contracts.
 - Flights still uses a compatibility adapter for its current sub-agent specification.
-- Destination, Flights, and Money & Customs support optional A2A JSON-RPC on loopback. SLIM deployment is a separate design.
+- Destination, Flights, and Money & Customs support optional A2A JSON-RPC and preconfigured A2A 1.0 SLIMRPC services.
 - External API availability and API-key configuration can affect individual agent responses.
 
 ---

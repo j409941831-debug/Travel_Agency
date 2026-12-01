@@ -12,6 +12,7 @@ then update this file, not orchestrator.py.
 
 import os
 import sys
+from functools import lru_cache
 from pathlib import Path
 
 from subagent_client import DEFAULT_MAX_TOKENS, LocalFunctionClient, SubagentClient
@@ -214,21 +215,50 @@ _A2A_URL_SETTINGS = {
     "money_customs": "TRAVEL_MONEY_CUSTOMS_A2A_URL",
 }
 
+_SLIM_IDENTITY_SETTINGS = {
+    "flights": "TRAVEL_FLIGHTS_SLIM_IDENTITY",
+    "destination": "TRAVEL_DESTINATION_SLIM_IDENTITY",
+    "money_customs": "TRAVEL_MONEY_CUSTOMS_SLIM_IDENTITY",
+}
+
 
 def a2a_url(name: str) -> str:
     setting = _A2A_URL_SETTINGS.get(name)
     return os.getenv(setting, "").strip() if setting else ""
 
 
+def slim_identity(name: str) -> str:
+    setting = _SLIM_IDENTITY_SETTINGS.get(name)
+    return os.getenv(setting, "").strip() if setting else ""
+
+
+@lru_cache(maxsize=len(_SLIM_IDENTITY_SETTINGS))
+def _slim_client(identity: str, node_url: str, sender: str, secret: str, timeout: float) -> SubagentClient:
+    from a2a_transport import SlimSubagentClient
+
+    return SlimSubagentClient(identity, node_url, sender, secret, timeout)
+
+
 def get_client(name: str) -> SubagentClient:
     """Select the configured transport for this slot."""
-    if url := a2a_url(name):
-        from a2a_transport import A2ASubagentClient
-        from local_llm import local_enabled
+    identity = slim_identity(name)
+    url = a2a_url(name)
+    if not (identity or url):
+        return get_local_client(name)
 
-        timeout = float(os.getenv("TRAVEL_LOCAL_TIMEOUT", "180")) if local_enabled() else 60
-        return A2ASubagentClient(url, timeout=timeout)
-    return get_local_client(name)
+    from a2a_transport import A2ASubagentClient
+    from local_llm import local_enabled
+
+    timeout = float(os.getenv("TRAVEL_LOCAL_TIMEOUT", "180")) if local_enabled() else 60
+    if identity:
+        return _slim_client(
+            identity,
+            os.getenv("TRAVEL_SLIM_NODE_URL", "").strip(),
+            os.getenv("TRAVEL_SLIM_CLIENT_IDENTITY", "").strip(),
+            os.getenv("TRAVEL_SLIM_SHARED_SECRET", ""),
+            timeout,
+        )
+    return A2ASubagentClient(url, timeout=timeout)
 
 
 def get_local_client(name: str) -> SubagentClient:

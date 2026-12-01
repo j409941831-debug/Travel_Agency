@@ -1,6 +1,8 @@
-"""Run a Travel Agency subagent as a local A2A service."""
+"""Run a Travel Agency subagent over A2A JSON-RPC or SLIMRPC."""
 
 import argparse
+import asyncio
+import os
 from pathlib import Path
 
 import truststore
@@ -17,9 +19,10 @@ from a2a.types import AgentCapabilities, AgentCard, AgentInterface, AgentSkill
 from a2a.utils.errors import UnsupportedOperationError
 from dotenv import load_dotenv
 from starlette.applications import Starlette
+from a2a_transport import SlimNodeConfig
 from agent_result import AgentResult, Status
 
-from orchestrator_config import get_local_client
+from orchestrator_config import get_local_client, slim_identity
 from subagent_client import SubagentClient
 
 
@@ -54,7 +57,9 @@ class TravelAgentExecutor(AgentExecutor):
         raise UnsupportedOperationError("This service does not create tasks.")
 
 
-def create_app(slot: str, url: str, client: SubagentClient | None = None) -> Starlette:
+def _create_handler(
+    slot: str, address: str, binding: str, client: SubagentClient | None,
+) -> tuple[AgentCard, DefaultRequestHandler]:
     label, skill, description, _ = AGENTS[slot]
     card = AgentCard(
         name=f"Travel Agency {label}",
@@ -64,7 +69,7 @@ def create_app(slot: str, url: str, client: SubagentClient | None = None) -> Sta
         default_output_modes=["text/plain"],
         capabilities=AgentCapabilities(streaming=False),
         supported_interfaces=[
-            AgentInterface(protocol_binding="JSONRPC", protocol_version="1.0", url=url),
+            AgentInterface(protocol_binding=binding, protocol_version="1.0", url=address),
         ],
         skills=[
             AgentSkill(
@@ -77,20 +82,68 @@ def create_app(slot: str, url: str, client: SubagentClient | None = None) -> Sta
         task_store=InMemoryTaskStore(),
         agent_card=card,
     )
+    return card, handler
+
+
+def create_app(slot: str, url: str, client: SubagentClient | None = None) -> Starlette:
+    card, handler = _create_handler(slot, url, "JSONRPC", client)
     return Starlette(routes=[*create_agent_card_routes(card), *create_jsonrpc_routes(handler, "/")])
 
 
-def main(default_slot: str | None = None) -> None:
-    import uvicorn
+async def create_slim_server(slot: str, config: SlimNodeConfig, client: SubagentClient | None = None):
+    import slim_bindings
+    from slima2a.handler import SRPCHandler
+    from slima2a.types.v1.a2a_pb2_slimrpc import add_A2AServiceServicer_to_server
 
+    card, handler = _create_handler(slot, config.identity, "slimrpc", client)
+    _, app, name, connection = await config.connect()
+    server = slim_bindings.Server.new_with_connection(app, name, connection)
+    add_A2AServiceServicer_to_server(SRPCHandler(card, handler), server)
+    return server
+
+
+async def _serve_slim(slot: str, config: SlimNodeConfig) -> None:
+    server = await create_slim_server(slot, config)
+    print(f"{slot} ready over SLIMRPC as {config.identity}", flush=True)
+    try:
+        await server.serve_async()
+    finally:
+        await server.shutdown_async()
+
+
+def main(default_slot: str | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     if default_slot is None:
         parser.add_argument("slot", choices=AGENTS)
     parser.add_argument("--port", type=int)
+    parser.add_argument("--transport", choices=["jsonrpc", "slimrpc"], default="jsonrpc")
     args = parser.parse_args()
     slot = default_slot or args.slot
-    port = args.port or AGENTS[slot][3]
     load_dotenv(Path(__file__).with_name(".env"))
+    if args.transport == "slimrpc":
+        if args.port is not None:
+            parser.error("--port applies to JSON-RPC. Set TRAVEL_SLIM_NODE_URL for SLIMRPC.")
+        identity = slim_identity(slot)
+        if not identity:
+            parser.error(f"Set TRAVEL_{slot.upper()}_SLIM_IDENTITY before starting SLIMRPC.")
+        try:
+            config = SlimNodeConfig(
+                os.getenv("TRAVEL_SLIM_NODE_URL", "").strip(),
+                identity,
+                os.getenv("TRAVEL_SLIM_SHARED_SECRET", ""),
+            )
+            asyncio.run(_serve_slim(slot, config))
+        except ValueError as exc:
+            parser.error(str(exc))
+        except ImportError:
+            parser.error("Install requirements-slim.txt to start a SLIMRPC service.")
+        except KeyboardInterrupt:
+            pass
+        return
+
+    import uvicorn
+
+    port = args.port or AGENTS[slot][3]
     uvicorn.run(create_app(slot, f"http://127.0.0.1:{port}/"), host="127.0.0.1", port=port)
 
 

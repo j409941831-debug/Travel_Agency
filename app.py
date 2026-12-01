@@ -42,7 +42,7 @@ config.ui.name = "Travel Agency"
 config.ui.language = "en-US"
 
 from orchestrator import ROUTE_LABELS, TripProgress, describe_route, plan_trip, prepare_request, request_intent
-from orchestrator_config import a2a_url, slot_enabled
+from orchestrator_config import a2a_url, slim_identity, slot_enabled
 from ui.agent_seam import DUMMY, FAILED, LABELS, REAL, install_seam
 from ui.request_parse import complete_flight_request, describe, parse_request
 from local_llm import local_enabled, local_settings
@@ -147,6 +147,8 @@ AGENT_MODES = install_seam(after=_on_agent_done)
 
 
 def _mode_label(slot: str, mode: str) -> str:
+    if mode == REAL and slim_identity(slot):
+        return "A2A over SLIM"
     if mode == REAL and a2a_url(slot):
         return "A2A service"
     return MODE_LABEL.get(mode, mode)

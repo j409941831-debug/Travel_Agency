@@ -317,7 +317,7 @@ Three message shapes, and they mean different things:
 |---|---|---|
 | `[<slot> unavailable] …` | `orchestrator_config.py:166` | your agent could not be **built** — usually a missing import or a key read at import time |
 | `[subagent error] …` | `subagent_client.py:113` | it built fine, then **raised during the call** |
-| `[subagent unreachable over SLIM] …` | `subagent_client.py:197` | the SLIM/A2A transport stub — not wired to anything live yet |
+| `A2A request timed out.` or `A2A service did not return a valid response.` | `a2a_transport.py` | check the configured service; for SLIMRPC, verify the node, target identity, and deployment credentials |
 
 Common causes and the fix:
 
@@ -421,9 +421,9 @@ which are per-provider and unavoidable.
 
 The longer-term fix is architectural, not a secrets problem: agents behind a
 transport rather than imported, so each one carries its own deps and its own key
-and the orchestrator holds neither. `subagent_client.py` already sketches that
-path (`SlimSubagentClient`), and it is the reason the per-agent diagrams label
-the orchestrator↔agent link A2A.
+and the orchestrator holds neither. The
+[A2A setup in the README](README.md#optional-run-the-three-travel-agents-over-a2a)
+covers JSON-RPC services and optional SLIMRPC clients.
 
 ### Rules for keys
 

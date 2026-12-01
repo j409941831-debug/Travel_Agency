@@ -10,12 +10,51 @@ from unittest.mock import patch
 from httpx import ASGITransport, AsyncClient, ConnectError, MockTransport
 
 import orchestrator
+from a2a_transport import A2ASubagentClient, SlimSubagentClient
 from agent_a2a import create_app
 from agent_result import AgentResult, Status
 from orchestrator_config import get_client
 from subagent_client import LocalFunctionClient
 from ui.agent_seam import FAILED, REAL, SeamClient
 from ui.request_parse import complete_flight_request, parse_request
+
+
+class SlimTransportSelectionTests(unittest.TestCase):
+    def test_each_agent_can_select_slim_or_jsonrpc_and_reuse_the_node_connection(self):
+        settings = {
+            "TRAVEL_FLIGHTS_A2A_URL": "http://flights.test/",
+            "TRAVEL_DESTINATION_A2A_URL": "http://destination.test/",
+            "TRAVEL_MONEY_CUSTOMS_A2A_URL": "http://money.test/",
+            "TRAVEL_FLIGHTS_SLIM_IDENTITY": "test/travel/flights",
+            "TRAVEL_DESTINATION_SLIM_IDENTITY": "test/travel/destination",
+            "TRAVEL_MONEY_CUSTOMS_SLIM_IDENTITY": "test/travel/money-customs",
+            "TRAVEL_SLIM_CLIENT_IDENTITY": "test/travel/orchestrator",
+            "TRAVEL_SLIM_NODE_URL": "http://127.0.0.1:46357",
+            "TRAVEL_SLIM_SHARED_SECRET": "x" * 32,
+        }
+        with patch.dict(os.environ, settings, clear=True):
+            flights = get_client("flights")
+            self.assertIsInstance(flights, SlimSubagentClient)
+            self.assertIs(flights, get_client("flights"))
+            for slot in ("destination", "money_customs"):
+                with self.subTest(slot=slot):
+                    client = get_client(slot)
+                    self.assertIsInstance(client, SlimSubagentClient)
+                    self.assertIs(client._connection, flights._connection)
+                    self.assertNotEqual(client._url, flights._url)
+                    del os.environ[f"TRAVEL_{slot.upper()}_SLIM_IDENTITY"]
+                    self.assertIs(type(get_client(slot)), A2ASubagentClient)
+                    self.assertIs(get_client("flights"), flights)
+
+    def test_explicit_slim_config_does_not_hide_missing_settings(self):
+        settings = {
+            "TRAVEL_FLIGHTS_SLIM_IDENTITY": "test/travel/flights",
+            "TRAVEL_SLIM_CLIENT_IDENTITY": "test/travel/orchestrator",
+            "TRAVEL_FLIGHTS_A2A_URL": "http://flights.test/",
+        }
+        with patch.dict(os.environ, settings, clear=True):
+            with self.assertRaisesRegex(ValueError, "TRAVEL_SLIM_NODE_URL"):
+                get_client("flights")
 
 
 class TravelOrchestratorTests(unittest.IsolatedAsyncioTestCase):

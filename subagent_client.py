@@ -6,25 +6,8 @@ call-today, MCP-wrapper-later design): the orchestrator's routing/sequencing/
 assembly logic should not need to change depending on *how* a subagent is
 reached. Only this layer changes.
 
-Two implementations today:
-
-  LocalFunctionClient -- calls a subagent's existing Python callable
-      directly (build_agent()/answer(), or Flights' plain dict spec).
-      This is what actually runs right now, since every subagent in the
-      repo currently lives as a plain Python function, not a separately
-      running service.
-
-  SlimSubagentClient -- real SLIM/A2A transport, per agntcy_app_sdk /
-      slima2a. This is a STUB: it shows the real wiring shape (based on
-      the agntcy/app-sdk and agntcy/slim-a2a-python docs), but it is NOT
-      tested here -- it needs a running SLIM node (slim_url) and each
-      subagent actually exposed as an A2A server, which is not true yet
-      for any subagent in this repo. Fill in once that's ready.
-
-Both implement the same tiny interface: `await client.call(task: str) -> str`.
-The orchestrator only ever talks to that interface -- never to a transport
-directly -- so swapping Local -> Slim for one subagent, or all of them,
-is a one-line change in orchestrator_config.py, not a rewrite.
+LocalFunctionClient calls a subagent's Python implementation. The JSON-RPC
+and SLIMRPC clients in a2a_transport.py use the same call(task) interface.
 """
 
 import asyncio
@@ -159,87 +142,3 @@ class LocalFunctionClient(SubagentClient):
             return await asyncio.to_thread(self._answer_fn, task)
         except Exception as exc:  # a transport-agnostic client never raises
             return f"[subagent error] {exc}"
-
-
-class SlimSubagentClient(SubagentClient):
-    """STUB -- real SLIM/A2A transport. Not wired to a live subagent yet.
-
-    Based on the agntcy_app_sdk / slima2a client pattern:
-
-        from a2a.client import ClientFactory, minimal_agent_card
-        from a2a.types import Message, Part, Role, TextPart
-        from slima2a import setup_slim_client
-        from slima2a.client_transport import (
-            ClientConfig as SRPCClientConfig,
-            SRPCTransport,
-            slimrpc_channel_factory,
-        )
-
-    This needs, at minimum:
-      - a running SLIM node (`slim_url`, e.g. http://localhost:46357)
-      - the target subagent actually running as its own A2A server,
-        registered under `identity` (e.g. "agntcy/travel/flights-agent")
-      - a shared secret both sides agree on
-
-    None of that infrastructure exists for this project yet -- every
-    subagent is still a plain Python function in the same repo (see
-    LocalFunctionClient above). Fill this in once/if the group actually
-    stands subagents up as separate services.
-    """
-
-    def __init__(self, identity: str, slim_url: str, shared_secret: str):
-        self.identity = identity
-        self.slim_url = slim_url
-        self.shared_secret = shared_secret
-        self._client = None  # built lazily on first call
-
-    async def _ensure_client(self):
-        if self._client is not None:
-            return self._client
-
-        # --- real wiring, per agntcy_app_sdk docs -- UNTESTED, fill in ---
-        # from a2a.client import ClientFactory, minimal_agent_card
-        # from slima2a import setup_slim_client
-        # from slima2a.client_transport import (
-        #     ClientConfig as SRPCClientConfig,
-        #     SRPCTransport,
-        #     slimrpc_channel_factory,
-        # )
-        #
-        # service, slim_app, local_name, conn_id = await setup_slim_client(
-        #     namespace="agntcy",
-        #     group="travel",
-        #     name="orchestrator",
-        #     slim_url=self.slim_url,
-        # )
-        # config = SRPCClientConfig(
-        #     supported_transports=["slimrpc"],
-        #     slimrpc_channel_factory=slimrpc_channel_factory(slim_app, conn_id),
-        # )
-        # client_factory = ClientFactory(config)
-        # client_factory.register("slimrpc", SRPCTransport.create)
-        # card = minimal_agent_card(self.identity, ["slimrpc"])
-        # self._client = client_factory.create(card=card)
-
-        raise NotImplementedError(
-            "SlimSubagentClient is a design stub -- no SLIM node or A2A "
-            "server exists for this subagent yet. Use LocalFunctionClient "
-            "until the group actually deploys subagents as separate "
-            "services."
-        )
-
-    async def call(self, task: str) -> str:
-        try:
-            client = await self._ensure_client()
-            # --- real send, per agntcy_app_sdk docs -- UNTESTED, fill in ---
-            # from a2a.types import Message, Part, Role, TextPart
-            # request = Message(
-            #     role=Role.user,
-            #     message_id="msg-001",
-            #     parts=[Part(root=TextPart(text=task))],
-            # )
-            # async for event in client.send_message(request):
-            #     ...  # extract final text from the event stream
-            raise NotImplementedError
-        except Exception as exc:
-            return f"[subagent unreachable over SLIM] {exc}"

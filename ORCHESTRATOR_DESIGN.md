@@ -76,11 +76,11 @@ cheapest option, since a bad extraction here corrupts Budget's entire
 input.
 
 ## 7. SLIM transport
-**Status:** designed, not implemented.
-`subagent_client.SlimSubagentClient` shows the real wiring shape (per
-agntcy_app_sdk / slima2a), but every subagent in this repo currently lives
-as a plain Python function, not a separately-running A2A server — so
-there is nothing for a real SLIM connection to reach yet. This becomes
-relevant only if/when the group actually deploys subagents as separate
-services (e.g. Docker Compose, one container per subagent). Until then,
-`LocalFunctionClient` is what actually runs.
+Flights, Destination, and Money & Customs can use
+`a2a_transport.SlimSubagentClient` with deployed A2A 1.0 SLIMRPC services and
+shared-secret identities. Each agent has its own target identity. The clients
+share the orchestrator's node connection and use the same reply handling as
+JSON-RPC. Each agent can serve its existing executor with
+`python -m agent_a2a <slot> --transport slimrpc`. See
+[Run the three travel agents over SLIMRPC](README.md#run-the-three-travel-agents-over-slimrpc).
+The default remains the in-process client when no remote transport is configured.
